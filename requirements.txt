@@ -3,3 +3,5 @@ matplotlib
 statsmodels
 streamlit
 openpyx1
+scikit-learn
+numpy
