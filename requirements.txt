@@ -1,7 +1,5 @@
+streamlit==1.41.1
 pandas
-matplotlib
-statsmodels
-streamlit
-openpyx1
-scikit-learn
 numpy
+matplotlib
+scikit-learn
