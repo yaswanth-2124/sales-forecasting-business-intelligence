@@ -1,25 +1,60 @@
 
 import streamlit as st
 import pandas as pd
-import matplotlib.pyplot as plt
+import plotly.express as px
+import plotly.graph_objects as go
 from pathlib import Path
 
-# ---------------------------------
+# ==========================================
 # 1. PAGE CONFIGURATION
-# ---------------------------------
+# ==========================================
+
 st.set_page_config(
-    page_title="Sales Forecasting & BI",
+    page_title="Sales Forecasting | BI Dashboard",
     page_icon="📊",
     layout="wide"
 )
 
-st.title("📊 Sales Forecasting & Business Intelligence")
-st.markdown("### Interactive Sales Analytics Dashboard")
-st.markdown("---")
+# ==========================================
+# 2. CUSTOM DESIGN
+# ==========================================
 
-# ---------------------------------
-# 2. FIND PROJECT FILES
-# ---------------------------------
+st.markdown("""
+<style>
+.stApp {
+    background-color: #0e1117;
+    color: #ffffff;
+}
+[data-testid="stSidebar"] {
+    background-color: #171c29;
+}
+.metric-card {
+    background: linear-gradient(135deg, #202b43, #172033);
+    padding: 20px;
+    border-radius: 12px;
+    border: 1px solid #34425e;
+}
+.metric-label {
+    color: #aab7cf;
+    font-size: 14px;
+}
+.metric-value {
+    color: #ffffff;
+    font-size: 27px;
+    font-weight: bold;
+}
+.section-title {
+    color: #69b7ff;
+    font-size: 23px;
+    font-weight: bold;
+}
+</style>
+""", unsafe_allow_html=True)
+
+# ==========================================
+# 3. FILE PATHS
+# ==========================================
+
 BASE_DIR = Path(__file__).resolve().parent
 
 possible_dirs = [
@@ -33,286 +68,501 @@ PROJECT_DIR = next(
 )
 
 DATA_DIR = PROJECT_DIR / "data"
-SCREENSHOT_DIR = PROJECT_DIR / "screenshots"
 
 SALES_FILE = DATA_DIR / "sales_data.csv"
 FORECAST_FILE = DATA_DIR / "forecast_results.csv"
 
-# ---------------------------------
-# 3. LOAD DATASETS
-# ---------------------------------
+# ==========================================
+# 4. LOAD DATA
+# ==========================================
+
 @st.cache_data
-def load_data(file_path):
-    return pd.read_csv(file_path)
+def load_csv(path):
+    return pd.read_csv(path)
 
 if not SALES_FILE.exists():
-    st.error(f"Sales dataset not found: {SALES_FILE}")
+    st.error(f"Sales data not found: {SALES_FILE}")
     st.stop()
 
+df = load_csv(str(SALES_FILE))
+
 if not FORECAST_FILE.exists():
-    st.warning("Forecast results file was not found.")
-    st.info("Run your forecasting model to generate forecast_results.csv.")
     forecast_df = pd.DataFrame()
 else:
-    forecast_df = load_data(str(FORECAST_FILE))
+    forecast_df = load_csv(str(FORECAST_FILE))
 
-df = load_data(str(SALES_FILE))
+# ==========================================
+# 5. DATA CLEANING
+# ==========================================
 
-# ---------------------------------
-# 4. DATASET OVERVIEW
-# ---------------------------------
-st.header("📁 Dataset Overview")
+required_columns = [
+    "Order_Date", "Sales", "Profit", "Quantity",
+    "Product", "Category", "Region", "Discount"
+]
 
-col1, col2, col3 = st.columns(3)
+missing_columns = [
+    col for col in required_columns if col not in df.columns
+]
 
-with col1:
-    st.metric("Total Records", f"{len(df):,}")
+if missing_columns:
+    st.error(f"Missing required columns: {missing_columns}")
+    st.stop()
 
-with col2:
-    st.metric("Total Columns", len(df.columns))
+df["Order_Date"] = pd.to_datetime(
+    df["Order_Date"], errors="coerce"
+)
 
-with col3:
-    st.metric("Missing Values", f"{df.isnull().sum().sum():,}")
+for col in ["Sales", "Profit", "Quantity", "Discount", "Unit_Price"]:
+    if col in df.columns:
+        df[col] = pd.to_numeric(df[col], errors="coerce")
 
-with st.expander("View Sales Dataset"):
-    st.dataframe(df.head(20), use_container_width=True)
+df = df.dropna(subset=["Order_Date", "Sales"])
 
-# ---------------------------------
-# 5. IDENTIFY IMPORTANT COLUMNS
-# ---------------------------------
-def find_column(data, keywords):
-    for keyword in keywords:
-        for column in data.columns:
-            if keyword in str(column).lower():
-                return column
-    return None
+# ==========================================
+# 6. HEADER
+# ==========================================
 
-date_col = find_column(df, ["date", "order_date", "month"])
-sales_col = find_column(df, ["sales", "revenue", "amount"])
+st.markdown("""
+# 📊 Sales Forecasting & Business Intelligence
+### Executive Analytics Dashboard
+""")
 
-# ---------------------------------
-# 6. SIDEBAR FILTERS
-# ---------------------------------
-st.sidebar.header("🔍 Dashboard Filters")
+st.caption(
+    "Monitor business performance | Analyze sales | Explore future forecasts"
+)
+
+st.divider()
+
+# ==========================================
+# 7. SIDEBAR FILTERS
+# ==========================================
+
+st.sidebar.title("🎛️ Dashboard Controls")
+
+min_date = df["Order_Date"].min().date()
+max_date = df["Order_Date"].max().date()
+
+date_range = st.sidebar.date_input(
+    "📅 Select Date Range",
+    value=(min_date, max_date),
+    min_value=min_date,
+    max_value=max_date
+)
 
 filtered_df = df.copy()
 
-if date_col:
-    filtered_df[date_col] = pd.to_datetime(
-        filtered_df[date_col], errors="coerce"
-    )
-
-    valid_dates = filtered_df[date_col].dropna()
-
-    if not valid_dates.empty:
-        min_date = valid_dates.min().date()
-        max_date = valid_dates.max().date()
-
-        selected_dates = st.sidebar.date_input(
-            "Select Date Range",
-            value=(min_date, max_date),
-            min_value=min_date,
-            max_value=max_date
+if isinstance(date_range, (tuple, list)) and len(date_range) == 2:
+    start_date, end_date = date_range
+    filtered_df = filtered_df[
+        filtered_df["Order_Date"].dt.date.between(
+            start_date, end_date
         )
+    ]
 
-        if isinstance(selected_dates, (tuple, list)) and len(selected_dates) == 2:
-            start_date, end_date = selected_dates
-            filtered_df = filtered_df[
-                filtered_df[date_col].dt.date.between(
-                    start_date, end_date
-                )
-            ]
+regions = sorted(
+    filtered_df["Region"].dropna().astype(str).unique()
+)
 
-# ---------------------------------
-# 7. KEY PERFORMANCE INDICATORS
-# ---------------------------------
-st.header("📈 Key Performance Indicators")
+selected_regions = st.sidebar.multiselect(
+    "🌍 Select Region",
+    regions,
+    default=regions
+)
 
-if sales_col:
-    filtered_df[sales_col] = pd.to_numeric(
-        filtered_df[sales_col], errors="coerce"
+filtered_df = filtered_df[
+    filtered_df["Region"].astype(str).isin(selected_regions)
+]
+
+categories = sorted(
+    filtered_df["Category"].dropna().astype(str).unique()
+)
+
+selected_categories = st.sidebar.multiselect(
+    "📦 Select Category",
+    categories,
+    default=categories
+)
+
+filtered_df = filtered_df[
+    filtered_df["Category"].astype(str).isin(selected_categories)
+]
+
+st.sidebar.divider()
+st.sidebar.caption("Sales Forecasting & BI Dashboard")
+
+if filtered_df.empty:
+    st.warning("No sales records match the selected filters.")
+    st.stop()
+
+# ==========================================
+# 8. KPI CARDS
+# ==========================================
+
+st.markdown('<p class="section-title">📈 Business Performance</p>',
+            unsafe_allow_html=True)
+
+total_sales = filtered_df["Sales"].sum()
+total_profit = filtered_df["Profit"].sum()
+total_quantity = filtered_df["Quantity"].sum()
+transactions = (
+    filtered_df["Order_ID"].nunique()
+    if "Order_ID" in filtered_df.columns
+    else len(filtered_df)
+)
+
+avg_order = (
+    total_sales / transactions if transactions else 0
+)
+
+def metric_card(label, value):
+    st.markdown(
+        f"""
+        <div class="metric-card">
+            <div class="metric-label">{label}</div>
+            <div class="metric-value">{value}</div>
+        </div>
+        """,
+        unsafe_allow_html=True
     )
 
-    total_sales = filtered_df[sales_col].sum()
-    average_sales = filtered_df[sales_col].mean()
-    max_sales = filtered_df[sales_col].max()
+c1, c2, c3, c4, c5 = st.columns(5)
 
-    c1, c2, c3, c4 = st.columns(4)
+with c1:
+    metric_card("💰 Total Revenue", f"₹{total_sales:,.2f}")
 
-    c1.metric("Total Sales", f"{total_sales:,.2f}")
-    c2.metric("Average Sales", f"{average_sales:,.2f}")
-    c3.metric("Highest Sale", f"{max_sales:,.2f}")
-    c4.metric("Total Transactions", f"{len(filtered_df):,}")
-else:
-    st.info("No sales/revenue column detected. Check your dataset column names.")
+with c2:
+    metric_card("📈 Total Profit", f"₹{total_profit:,.2f}")
 
-st.markdown("---")
+with c3:
+    metric_card("📦 Units Sold", f"{total_quantity:,.0f}")
 
-# ---------------------------------
-# 8. SALES ANALYSIS
-# ---------------------------------
-st.header("📊 Sales Analysis")
+with c4:
+    metric_card("🛒 Transactions", f"{transactions:,}")
 
-numeric_columns = filtered_df.select_dtypes(
-    include="number"
-).columns.tolist()
+with c5:
+    metric_card("🧾 Average Order", f"₹{avg_order:,.2f}")
 
-if numeric_columns:
-    selected_column = st.selectbox(
-        "Select a metric for analysis",
-        numeric_columns
+st.divider()
+
+# ==========================================
+# 9. MONTHLY SALES TREND
+# ==========================================
+
+st.markdown('<p class="section-title">📅 Monthly Sales Performance</p>',
+            unsafe_allow_html=True)
+
+monthly = (
+    filtered_df
+    .set_index("Order_Date")
+    .resample("MS")
+    .agg(
+        Sales=("Sales", "sum"),
+        Profit=("Profit", "sum")
+    )
+    .reset_index()
+)
+
+fig = go.Figure()
+
+fig.add_trace(go.Scatter(
+    x=monthly["Order_Date"],
+    y=monthly["Sales"],
+    name="Revenue",
+    mode="lines+markers",
+    line=dict(width=3)
+))
+
+fig.add_trace(go.Scatter(
+    x=monthly["Order_Date"],
+    y=monthly["Profit"],
+    name="Profit",
+    mode="lines+markers",
+    line=dict(width=3, dash="dot")
+))
+
+fig.update_layout(
+    title="Monthly Revenue and Profit",
+    template="plotly_dark",
+    height=430,
+    hovermode="x unified",
+    xaxis_title="Month",
+    yaxis_title="Amount"
+)
+
+st.plotly_chart(fig, use_container_width=True)
+
+# ==========================================
+# 10. REGION AND CATEGORY ANALYSIS
+# ==========================================
+
+st.markdown('<p class="section-title">🌍 Regional & Category Analysis</p>',
+            unsafe_allow_html=True)
+
+col1, col2 = st.columns(2)
+
+with col1:
+    region_data = (
+        filtered_df.groupby("Region", as_index=False)
+        .agg(Sales=("Sales", "sum"))
+        .sort_values("Sales", ascending=False)
     )
 
-    if date_col:
-        chart_df = filtered_df.dropna(
-            subset=[date_col, selected_column]
-        ).sort_values(date_col)
+    fig = px.bar(
+        region_data,
+        x="Region",
+        y="Sales",
+        color="Region",
+        title="Sales by Region",
+        template="plotly_dark",
+        text_auto=".2s"
+    )
 
-        if not chart_df.empty:
-            fig, ax = plt.subplots(figsize=(12, 5))
-            ax.plot(
-                chart_df[date_col],
-                chart_df[selected_column],
-                marker="o"
-            )
-            ax.set_title(f"{selected_column} Trend")
-            ax.set_xlabel("Date")
-            ax.set_ylabel(selected_column)
-            ax.grid(True)
-            plt.xticks(rotation=45)
-            plt.tight_layout()
-            st.pyplot(fig)
-            plt.close(fig)
-    else:
-        st.bar_chart(filtered_df[selected_column])
+    fig.update_layout(showlegend=False, height=400)
+    st.plotly_chart(fig, use_container_width=True)
 
-# ---------------------------------
-# 9. SALES FORECASTING
-# ---------------------------------
-st.header("🔮 Sales Forecasting Results")
+with col2:
+    category_data = (
+        filtered_df.groupby("Category", as_index=False)
+        .agg(Sales=("Sales", "sum"))
+        .sort_values("Sales", ascending=False)
+    )
+
+    fig = px.pie(
+        category_data,
+        names="Category",
+        values="Sales",
+        hole=0.5,
+        title="Revenue Distribution by Category",
+        template="plotly_dark"
+    )
+
+    fig.update_layout(height=400)
+    st.plotly_chart(fig, use_container_width=True)
+
+# ==========================================
+# 11. TOP 10 PRODUCTS
+# ==========================================
+
+st.markdown('<p class="section-title">🏆 Top 10 Best-Selling Products</p>',
+            unsafe_allow_html=True)
+
+top_products = (
+    filtered_df.groupby("Product", as_index=False)
+    .agg(
+        Sales=("Sales", "sum"),
+        Quantity=("Quantity", "sum"),
+        Profit=("Profit", "sum")
+    )
+    .sort_values("Sales", ascending=False)
+    .head(10)
+)
+
+fig = px.bar(
+    top_products.sort_values("Sales"),
+    x="Sales",
+    y="Product",
+    orientation="h",
+    color="Sales",
+    title="Top Products by Revenue",
+    template="plotly_dark",
+    text_auto=".2s"
+)
+
+fig.update_layout(height=450)
+st.plotly_chart(fig, use_container_width=True)
+
+st.dataframe(
+    top_products,
+    use_container_width=True,
+    hide_index=True
+)
+
+# ==========================================
+# 12. PROFIT AND DISCOUNT ANALYSIS
+# ==========================================
+
+st.markdown('<p class="section-title">💹 Profit & Discount Analysis</p>',
+            unsafe_allow_html=True)
+
+col1, col2 = st.columns(2)
+
+with col1:
+    profit_data = (
+        filtered_df.groupby("Category", as_index=False)
+        .agg(Profit=("Profit", "sum"))
+    )
+
+    fig = px.bar(
+        profit_data,
+        x="Category",
+        y="Profit",
+        color="Profit",
+        title="Profit by Category",
+        template="plotly_dark"
+    )
+
+    st.plotly_chart(fig, use_container_width=True)
+
+with col2:
+    discount_data = (
+        filtered_df.groupby("Discount", as_index=False)
+        .agg(
+            Sales=("Sales", "sum"),
+            Profit=("Profit", "sum")
+        )
+        .sort_values("Discount")
+    )
+
+    fig = px.scatter(
+        discount_data,
+        x="Discount",
+        y="Profit",
+        size="Sales",
+        color="Sales",
+        title="Discount vs Profit",
+        template="plotly_dark",
+        hover_data=["Sales"]
+    )
+
+    st.plotly_chart(fig, use_container_width=True)
+
+# ==========================================
+# 13. SALES FORECASTING
+# ==========================================
+
+st.divider()
+
+st.markdown('<p class="section-title">🔮 Future Sales Forecast</p>',
+            unsafe_allow_html=True)
 
 if not forecast_df.empty:
 
-    st.dataframe(forecast_df.head(20), use_container_width=True)
+    required_forecast = [
+        "Date", "Forecast_Sales", "Lower_Bound", "Upper_Bound"
+    ]
 
-    forecast_date = find_column(
-        forecast_df, ["date", "month", "period"]
-    )
+    if all(col in forecast_df.columns for col in required_forecast):
 
-    actual_col = find_column(
-        forecast_df, ["actual", "observed", "real_sales"]
-    )
+        forecast = forecast_df.copy()
 
-    predicted_col = find_column(
-        forecast_df, ["forecast", "predicted", "prediction"]
-    )
-
-    if predicted_col:
-
-        plot_df = forecast_df.copy()
-
-        if forecast_date:
-            plot_df[forecast_date] = pd.to_datetime(
-                plot_df[forecast_date], errors="coerce"
-            )
-            plot_df = plot_df.sort_values(forecast_date)
-            x_values = plot_df[forecast_date]
-        else:
-            x_values = range(len(plot_df))
-
-        fig, ax = plt.subplots(figsize=(12, 5))
-
-        if actual_col:
-            ax.plot(
-                x_values,
-                plot_df[actual_col],
-                label="Actual Sales",
-                marker="o"
-            )
-
-        ax.plot(
-            x_values,
-            plot_df[predicted_col],
-            label="Predicted Sales",
-            marker="o",
-            linestyle="--"
+        forecast["Date"] = pd.to_datetime(
+            forecast["Date"], errors="coerce"
         )
 
-        ax.set_title("Actual vs Predicted Sales")
-        ax.set_xlabel("Date / Period")
-        ax.set_ylabel("Sales")
-        ax.legend()
-        ax.grid(True)
-        plt.xticks(rotation=45)
-        plt.tight_layout()
+        for col in ["Forecast_Sales", "Lower_Bound", "Upper_Bound"]:
+            forecast[col] = pd.to_numeric(
+                forecast[col], errors="coerce"
+            )
 
-        st.pyplot(fig)
-        plt.close(fig)
+        forecast = forecast.dropna(
+            subset=required_forecast
+        ).sort_values("Date")
+
+        if not forecast.empty:
+
+            forecast_total = forecast["Forecast_Sales"].sum()
+
+            st.metric(
+                "Total Forecasted Revenue",
+                f"₹{forecast_total:,.2f}"
+            )
+
+            fig = go.Figure()
+
+            fig.add_trace(go.Scatter(
+                x=forecast["Date"],
+                y=forecast["Upper_Bound"],
+                mode="lines",
+                line=dict(width=0),
+                showlegend=False,
+                hoverinfo="skip"
+            ))
+
+            fig.add_trace(go.Scatter(
+                x=forecast["Date"],
+                y=forecast["Lower_Bound"],
+                mode="lines",
+                line=dict(width=0),
+                fill="tonexty",
+                fillcolor="rgba(0, 180, 255, 0.18)",
+                name="Confidence Range"
+            ))
+
+            fig.add_trace(go.Scatter(
+                x=forecast["Date"],
+                y=forecast["Forecast_Sales"],
+                mode="lines+markers",
+                name="Forecast Sales",
+                line=dict(width=3)
+            ))
+
+            fig.update_layout(
+                title="Sales Forecast with Confidence Interval",
+                template="plotly_dark",
+                height=450,
+                xaxis_title="Forecast Date",
+                yaxis_title="Predicted Sales"
+            )
+
+            st.plotly_chart(fig, use_container_width=True)
+
+            st.subheader("Forecast Data")
+            st.dataframe(
+                forecast,
+                use_container_width=True,
+                hide_index=True
+            )
+
+        else:
+            st.warning("No valid forecast rows found.")
 
     else:
         st.warning(
-            "Could not identify a forecast column. "
-            "Check the column names in forecast_results.csv."
+            "Forecast file must contain Date, Forecast_Sales, "
+            "Lower_Bound and Upper_Bound columns."
         )
 
 else:
-    st.info("Forecast data is not available yet.")
+    st.info("Forecast results are not available.")
 
-# ---------------------------------
-# 10. POWER BI DASHBOARD
-# ---------------------------------
-st.header("📊 Power BI Executive Summary")
+# ==========================================
+# 14. DOWNLOAD REPORTS
+# ==========================================
 
-if SCREENSHOT_DIR.exists():
+st.divider()
 
-    image_files = []
-    for extension in ["*.png", "*.jpg", "*.jpeg", "*.webp"]:
-        image_files.extend(SCREENSHOT_DIR.glob(extension))
+st.markdown('<p class="section-title">📥 Download Reports</p>',
+            unsafe_allow_html=True)
 
-    if image_files:
-        for image_file in sorted(image_files):
-            st.subheader(image_file.stem.replace("_", " ").title())
-            st.image(
-                str(image_file),
-                caption=image_file.name,
-                use_container_width=True
-            )
-    else:
-        st.info("Add Power BI dashboard screenshots to the screenshots folder.")
+c1, c2 = st.columns(2)
 
-else:
-    st.info("Screenshots folder not found.")
-
-# ---------------------------------
-# 11. DOWNLOAD DATA
-# ---------------------------------
-st.markdown("---")
-st.header("📥 Download Reports")
-
-csv_data = filtered_df.to_csv(index=False).encode("utf-8")
-
-st.download_button(
-    label="Download Sales Report",
-    data=csv_data,
-    file_name="sales_report.csv",
-    mime="text/csv"
-)
-
-if not forecast_df.empty:
-    forecast_csv = forecast_df.to_csv(index=False).encode("utf-8")
-
+with c1:
     st.download_button(
-        label="Download Forecast Report",
-        data=forecast_csv,
-        file_name="forecast_report.csv",
-        mime="text/csv"
+        "⬇️ Download Sales Report",
+        filtered_df.to_csv(index=False).encode("utf-8"),
+        "sales_report.csv",
+        "text/csv"
     )
 
-# ---------------------------------
-# 12. FOOTER
-# ---------------------------------
-st.markdown("---")
-st.caption(
-    "Sales Forecasting & Business Intelligence Dashboard | "
-    "Developed using Python, Pandas, Matplotlib and Streamlit"
-)
+with c2:
+    if not forecast_df.empty:
+        st.download_button(
+            "⬇️ Download Forecast Report",
+            forecast_df.to_csv(index=False).encode("utf-8"),
+            "forecast_report.csv",
+            "text/csv"
+        )
+
+# ==========================================
+# 15. FOOTER
+# ==========================================
+
+st.divider()
+
+st.markdown("""
+<center>
+<h4>📊 Sales Forecasting & Business Intelligence</h4>
+<p>Developed using Python | Pandas | Plotly | Streamlit</p>
+<p>Interactive Business Analytics Dashboard</p>
+</center>
+""", unsafe_allow_html=True)
